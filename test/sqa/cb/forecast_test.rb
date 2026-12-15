@@ -83,6 +83,54 @@ class ForecastTest < Minitest::Test
     assert_in_delta result.start.close * (1.01**4), result.medians.last.close, 1e-6
   end
 
+  # A forecast whose backtest learned exactly the given weight.
+  def weighted(weight, **)
+    result      = forecast(**)
+    calibration = CB::Calibration.new([])
+    calibration.instance_variable_set(:@weight, weight)
+    result.backtest.instance_variable_set(:@calibration, calibration)
+    result
+  end
+
+  def test_shrunk_keeps_the_weighted_share_of_each_projected_move
+    half  = weighted(0.5, days: 4)
+    start = half.start
+
+    half.shrunk.zip(half.medians).each do |shrunk, median|
+      CB::COLUMNS.each do |name|
+        assert_in_delta (start.public_send(name) + median.public_send(name)) / 2, shrunk.public_send(name), 1e-9
+      end
+      assert_equal median.date, shrunk.date
+    end
+  end
+
+  def test_no_weight_means_no_change_and_full_weight_means_the_medians
+    flat = weighted(0.0, days: 3)
+    full = weighted(1.0, days: 3)
+
+    assert(flat.shrunk.all? { it.prices == flat.start.prices })
+    full.shrunk.zip(full.medians).each { |shrunk, median| assert_in_delta median.close, shrunk.close, 1e-9 }
+  end
+
+  def test_weight_comes_from_the_backtest
+    assert_in_delta 1.0, forecast(days: 3, backtest: 20).weight, 1e-6
+  end
+
+  def test_ranges_bracket_each_shrunk_close
+    market = FakeMarket.wavy("ibm", from: "2023-01-02", to: "2026-06-30")
+    result = CB.forecast("ibm", market:, days: 5, backtest: 80)
+
+    result.ranges.zip(result.shrunk).each do |range, bar|
+      assert_equal bar.date, range[:date]
+      assert_operator range[:low], :<, range[:high]
+      assert_includes (range[:low]..range[:high]), bar.close
+    end
+  end
+
+  def test_ranges_are_empty_while_the_backtest_knows_too_little
+    assert_equal [nil, nil], weighted(0.5, days: 2).ranges.first.values_at(:low, :high)
+  end
+
   def test_as_of_projects_from_an_earlier_bar
     result = forecast(days: 2, as_of: "2026-03-31")
 
@@ -99,7 +147,9 @@ class ForecastTest < Minitest::Test
     assert_equal 2, data[:trends].first[:bars].size
     assert_equal 5, data[:recent].size
     assert_equal 5, data[:hindcast].size
-    assert_equal %i[date reach low high], data[:ranges].first.keys
+    assert_equal %i[date low high], data[:ranges].first.keys
+    assert_in_delta 1.0, data[:weight]
+    assert_equal 2, data[:shrunk].size
     assert_equal 128, data[:backtest][:forecasts]
     assert_equal "Mild up", data[:outlook][:most_likely]
     assert_equal(%w[2026-07-01 2026-07-02], data[:median].map { it[:date] })

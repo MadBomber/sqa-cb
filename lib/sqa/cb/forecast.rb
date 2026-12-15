@@ -8,18 +8,22 @@ module SQA
     #   forecast = SQA::CB::Forecast.new("nvda", days: 21, trends: 5)
     #   forecast.trends.map { [it.label, it.final.close] }
     #   forecast.medians       # the middle of the trends, one bar per day
-    #   forecast.ranges        # how far past projections missed, per day
+    #   forecast.shrunk        # the medians shrunk toward no change
+    #   forecast.ranges        # a calibrated range for each shrunk close
     #
     class Forecast
       # Real bars shown ahead of the projection.
       RECENT = 5
+
+      # The class that picks source windows, by mode.
+      PICKERS = { calendar: Replay, similar: Similar }.freeze
 
       attr_reader :ticker, :settings
 
       # @param ticker [String]
       # @param market [#prices] sqa's market store (SQA::Store.market by default)
       # @param history [SQA::CB::History, nil] bars to use instead of reading the store
-      # @param options [Hash] days:, trends:, step:, years:, backtest:, as_of: - see {Settings}
+      # @param options [Hash] days:, trends:, step:, years:, mode:, lookback:, backtest:, as_of: - see {Settings}
       # @raise [ArgumentError] on an unknown option or a bad value
       def initialize(ticker, market: nil, history: nil, **)
         @ticker   = ticker.to_s.downcase
@@ -42,7 +46,7 @@ module SQA
       # @return [Array<SQA::CB::Trend>]
       # @raise [SQA::CB::Error] when the history is too short
       def trends
-        @trends ||= Replay.new(history, settings).windows.map { Trend.project(it, start, dates) }
+        @trends ||= PICKERS.fetch(settings.mode).new(history, settings).windows.map { Trend.project(it, start, dates) }
       end
 
       # The spread of the trends on each projected day.
@@ -97,28 +101,53 @@ module SQA
       # @return [SQA::CB::Backtest] past forecasts scored against what happened
       def backtest = @backtest ||= Backtest.new(self)
 
+      # The same forecast with the other way of picking source windows, so
+      # the two can be scored side by side.
+      #
+      # @return [SQA::CB::Forecast]
+      def rival
+        @rival ||= Forecast.new(ticker, history:, **settings.to_h, mode: (MODES - [settings.mode]).first)
+      end
+
       # @return [SQA::CB::Outlook] probabilities of five outcomes at the end of the period
       def outlook = @outlook ||= Outlook.new(self)
 
-      # A range for each projected close, as wide as the backtest says it
-      # needs to be: `level` of the past projections that far ahead landed
-      # within :reach percent of the actual close.
+      # How much of the projected move the backtest says to keep.
       #
-      # @param level [Float] share of past misses to cover (0..1)
-      # @return [Array<Hash>] per day: :date, :reach (percent), :low and
-      #   :high; the last three are nil for a day the backtest could not check
-      def ranges(level = Backtest::LEVEL)
-        medians.each_with_index.map do |bar, index|
-          reach = backtest.reach(index + 1, level)
-          { date: bar.date, reach: }.merge(Stats.around(bar.close, reach))
+      # @return [Float] 0.0 (assume no change) to 1.0 (the replay as it stands)
+      def weight = backtest.calibration.weight
+
+      # The projection shrunk toward no change: every price of every median
+      # bar moved back toward the starting bar's, keeping {#weight} of the
+      # projected move. Each price array is shrunk on its own.
+      #
+      # @return [Array<SQA::CB::Bar>] one bar per projected day
+      def shrunk
+        base = start.prices
+        medians.map { Bar.new(it.date, *Changes.blend(base, it.prices, weight)) }
+      end
+
+      # A range for each shrunk close, built from how far actual closes have
+      # landed from past shrunk projections that many days ahead, scaled to
+      # the close's volatility now.
+      #
+      # @param level [Float] share of past residuals the range should hold (0..1)
+      # @return [Array<Hash>] per day: :date, :low and :high; the last two
+      #   are nil for a day the backtest knows too little about
+      def ranges(level = Calibration::LEVEL)
+        calibration = backtest.calibration
+        volatility  = history.volatility
+        shrunk.each_with_index.map do |bar, index|
+          { date: bar.date }.merge(calibration.range(bar.close, index + 1, volatility, level))
         end
       end
 
       # @return [Hash] everything, with ISO dates and rounded prices, for JSON
       def to_h
-        { ticker:, as_of: start.date.to_s, **settings.to_h.slice(:days, :step, :years),
+        { ticker:, as_of: start.date.to_s, **settings.to_h.slice(:days, :mode, :step, :years, :lookback),
           recent: recent.map(&:to_record), hindcast: hindcast.map(&:to_record),
-          median: medians.map(&:to_record), ranges: ranges.map { Stats.record(it) }, backtest: backtest.to_h, outlook: outlook.to_h,
+          median: medians.map(&:to_record), weight: weight.round(4), shrunk: shrunk.map(&:to_record),
+          ranges: ranges.map { Stats.record(it) }, backtest: backtest.to_h, outlook: outlook.to_h,
           trends: trends.map(&:to_record), envelope: COLUMNS.to_h { [it, rounded_envelope(it)] } }
       end
 

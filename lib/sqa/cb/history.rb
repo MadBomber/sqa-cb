@@ -5,6 +5,10 @@ module SQA
     # A ticker's stored daily bars, oldest first, and the day-over-day
     # changes between them.
     class History
+      # Trading days the close's volatility is measured over: a quarter, so
+      # one outsized day does not swing it.
+      VOLATILITY_DAYS = 63
+
       attr_reader :ticker, :bars
 
       # @param ticker [String]
@@ -24,15 +28,37 @@ module SQA
       # @param bars [Array<SQA::CB::Bar>] oldest first
       # @param changes [Array<Array<Float>>, nil] the moves between the bars,
       #   when already known (see {#upto}); computed on demand otherwise
-      def initialize(ticker, bars, changes = nil)
+      # @param shapes [Hash] the parent history's {#shapes} cache, to share
+      def initialize(ticker, bars, changes = nil, shapes = {})
         @ticker  = ticker
         @bars    = bars
         @changes = changes
+        @shapes  = shapes
       end
 
       # @param index [Integer]
       # @return [SQA::CB::History] the history as it stood at that bar
-      def upto(index) = History.new(ticker, bars[0..index], changes[0...index])
+      def upto(index) = History.new(ticker, bars[0..index], changes[0...index], @shapes)
+
+      # @return [Array<Float>] daily fractional changes of the close; element
+      #   i is the move from bar i to bar i + 1
+      def close_moves = @close_moves ||= changes.map(&:last)
+
+      # @param days [Integer] trading days to measure over
+      # @return [Float] standard deviation of the close's latest daily
+      #   fractional changes; 0.0 with fewer than two bars
+      def volatility(days = VOLATILITY_DAYS)
+        latest = close_moves.last(days)
+        latest.empty? ? 0.0 : Stats.deviation(latest)
+      end
+
+      # A scratch list for {Similar}'s per-stretch shapes, indexed by where
+      # the stretch ends. A stretch only depends on the bars before its end,
+      # so an earlier view of this history ({#upto}) shares the same list.
+      #
+      # @param lookback [Integer] stretch length the shapes were built for
+      # @return [Array] filled in by the caller
+      def shapes(lookback) = @shapes[lookback] ||= []
 
       # @param days [Integer] trading days
       # @return [Float] percent change of the close over the latest `days`

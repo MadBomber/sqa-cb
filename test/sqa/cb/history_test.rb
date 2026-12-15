@@ -48,6 +48,21 @@ class HistoryTest < Minitest::Test
     assert_empty history.upto(0).changes
   end
 
+  def test_close_moves_are_the_fractional_changes_of_the_close
+    history = History.new("x", Bars.from_closes([100, 110, 99]))
+
+    assert_in_delta 0.10, history.close_moves[0]
+    assert_in_delta(-0.10, history.close_moves[1])
+  end
+
+  def test_volatility_is_the_deviation_of_the_latest_close_moves
+    history = History.new("x", Bars.from_closes([100, 110, 99, 108.9, 98.01]))
+
+    assert_in_delta 0.10, history.volatility
+    assert_in_delta 0.0, history.volatility(1)
+    assert_in_delta 0.0, History.new("x", Bars.from_closes([100])).volatility
+  end
+
   def test_trailing_change_is_the_move_of_the_close_over_the_latest_days
     history = History.new("x", Bars.from_closes([100, 50, 110, 121]))
 

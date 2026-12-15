@@ -16,16 +16,21 @@ module SQA
         same date in each of the past --years years, give several trends.
 
         The table shows the last 5 actual trading days beside the close that
-        was projected for them, then the median of the trends for each
-        projected day with a range for its close. Use -f csv or -f json for
-        every trend.
+        the replay projected for them, then the projection for each coming
+        day with a range for its close. Use -f csv or -f json for every trend.
 
-        The range comes from a backtest: the same forecast is re-run from each
-        of the last --backtest trading days, seeing only the bars up to that
-        day, and compared with what followed. "80% low" and "80% high" span the
-        miss that 80% of those past projections stayed within, that many days
-        ahead. The backtest also reports how often the direction was right
-        and how the misses compare with assuming the price does not change.
+        A backtest re-runs the same forecast from each of the last --backtest
+        trading days, seeing only the bars up to that day, and compares it
+        with what followed. It reports how often the direction was right and
+        how the misses compare with assuming the price does not change.
+
+        The backtest also shapes what is printed. The projection is the
+        median of the trends shrunk toward no change: only the share of the
+        projected move that would have served best on the past projections
+        is kept (the "shrink weight", 0 to 1). "80% low" and "80% high" hold
+        the middle 80% of how far past closes landed from that projection,
+        that many days ahead, scaled to the stock's volatility now. "80%
+        range held" says how often such a range held on days it had not seen.
 
         The outlook gives odds for five outcomes of the close at the end of
         the period, from sqa-bi's Bayesian predictor trained on those same
@@ -42,10 +47,20 @@ module SQA
             sqa-cb NVDA -y 3 -n 3              3 windows around the date in each of 3 years
             sqa-cb NVDA -d 63 -n 9 -s 3        a quarter ahead, 9 windows 3 days apart
             sqa-cb IBM KO -d 10                several tickers, one after another
+            sqa-cb NVDA -m similar -y 10 -n 20 the 20 past stretches most like the last 21 days
             sqa-cb NVDA -b 250                 score the method on the past 250 trading days
             sqa-cb NVDA -a 2026-06-30          project from a past date, to compare with what happened
             sqa-cb NVDA -f csv -o nvda.csv     every projected bar of every trend
             sqa-cb NVDA -f json                trends and per-day ranges for all four arrays
+
+        Modes:
+            calendar    windows around the same date in each of the past --years
+                        years (described under Trends)
+            similar     the --trends past stretches whose close moved most like
+                        the latest --lookback days, searched over --years years
+                        and at least --step days apart; what followed each is
+                        replayed, scaled to the stock's volatility today
+            The backtest prints how the other mode scored on the same days.
 
         Trends:
             The 1y+0d trend replays the moves that followed the same date one
@@ -127,6 +142,8 @@ module SQA
         opts.on("-d", "--days N", Integer, "Trading days to project (default #{DEFAULTS[:days]})") { options[:days] = it }
         opts.on("-n", "--trends N", Integer, "Source windows per past year (default #{DEFAULTS[:trends]})") { options[:trends] = it }
         opts.on("-s", "--step N", Integer, "Trading days between source windows (default #{DEFAULTS[:step]})") { options[:step] = it }
+        opts.on("-m", "--mode MODE", MODES, "calendar or similar (default #{DEFAULTS[:mode]})") { options[:mode] = it }
+        opts.on("-l", "--lookback N", Integer, "similar: recent days to match (default #{DEFAULTS[:lookback]})") { options[:lookback] = it }
         opts.on("-y", "--years N", Integer, "Past years to replay (default #{DEFAULTS[:years]})") { options[:years] = it }
         opts.on("-b", "--backtest N", Integer, "Past days to backtest (default #{DEFAULTS[:backtest]})") { options[:backtest] = it }
         opts.on("-a", "--as-of DATE", "Project from this date's bar, not the latest") { options[:as_of] = Date.parse(it) }

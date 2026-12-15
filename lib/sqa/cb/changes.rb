@@ -26,6 +26,14 @@ module SQA
         prices.zip(change).map { |price, move| price * (1.0 + move) }
       end
 
+      # @param from [Array<Float>] prices to start from
+      # @param to [Array<Float>] prices to move toward
+      # @param weight [Float] 0.0 stays at `from`, 1.0 arrives at `to`
+      # @return [Array<Float>] each column that share of the way, on its own
+      def blend(from, to, weight)
+        from.zip(to).map { |start, finish| start + (weight * (finish - start)) }
+      end
+
       # @param rows [Array<Array<Float>>] price lists, oldest first
       # @return [Array<Array<Float>>] one change per row after the first;
       #   element i is the move from row i to row i + 1

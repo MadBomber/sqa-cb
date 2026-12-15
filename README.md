@@ -33,6 +33,49 @@ years. Trends are labelled by year and offset: `1y+0d` is the same date one
 year ago, `3y-5d` starts five trading days before the same date three years
 ago. For one trend per year and nothing else, use `--years N --trends 1`.
 
+## Picking windows by likeness instead of by calendar
+
+`--mode similar` chooses the source windows differently. Instead of the same
+calendar date in past years, it looks for the past stretches whose close
+moved most like it has over the latest `--lookback` trading days (21 by
+default), and replays what followed each of them.
+
+- **Likeness compares shape, not size.** Each stretch's daily close changes
+  are divided by that stretch's own volatility and accumulated into a path;
+  two stretches are alike when their paths stay close together.
+- **Replayed moves are scaled to today's volatility.** Each match's moves are
+  multiplied by the stock's volatility now over its volatility then (limited
+  to between half and double), so a calm stretch replayed onto a turbulent
+  stock swings the way the stock does today.
+- `--years` is how far back to search, `--trends` how many matches to use,
+  and `--step` the least number of trading days between two matches, so
+  near-identical neighbors do not fill the list. Search widely: `-y 10`.
+- Only bars up to the day the forecast starts from are searched, and a match
+  must have its whole following period in the past. The backtest relies on
+  this.
+
+Whichever mode you run, the backtest prints how the other one scored on the
+same days.
+
+### What the backtest says about both
+
+Neither way of picking windows beats assuming no change. Scored over 500 past
+days per ticker (percent by which misses were smaller than the no-change
+miss; negative is worse):
+
+| 21 days ahead | NVDA | AAPL | IBM | KO |
+|---|---|---|---|---|
+| calendar, 1 year, 5 windows | -31.9 | -8.9 | -15.8 | -18.5 |
+| calendar, 10 years, 1 window each | -13.9 | -1.4 | -8.2 | -1.0 |
+| similar, 10 years, 5 matches | -25.3 | -12.9 | -10.2 | -14.2 |
+| similar, 10 years, 20 matches | -13.1 | -2.1 | -3.6 | -3.3 |
+| similar, 10 years, 20 matches, 63-day lookback | -6.9 | -2.1 | -1.5 | -5.9 |
+
+Ten days ahead looks the same. Using more windows shrinks the loss in either
+mode, but that is the median of many replays settling toward "no change",
+not the method finding something. The direction was right between 46% and
+61% of the time, with no setting reliably above a coin toss.
+
 ## The outlook: a probability for each outcome
 
 The last section of the table uses the
@@ -83,6 +126,7 @@ its own requirements (the TA-Lib C library: `brew install ta-lib`).
 sqa-cb NVDA                      # 5 windows around a year ago, next 21 trading days
 sqa-cb NVDA -y 5 -n 1            # the same date in each of the past 5 years
 sqa-cb NVDA -y 3 -n 3            # 3 windows around the date in each of 3 years
+sqa-cb NVDA -m similar -y 10 -n 20   # the 20 stretches most like the last 21 days
 sqa-cb NVDA -d 63 -n 9 -s 3      # a quarter ahead, 9 windows 3 days apart
 sqa-cb IBM KO -d 10              # several tickers, one after another
 sqa-cb NVDA -a 2026-06-30        # project from a past date, to compare with what happened
@@ -91,9 +135,9 @@ sqa-cb NVDA -f json              # trends and per-day ranges for all four arrays
 ```
 
 ```
-NVDA  10 trading days from 2026-12-11  (5 trends)
+NVDA  10 trading days from 2026-12-11  (5 trends, calendar)
 
-Actual, and the close projected before these 5 days
+Actual, and the close the replay projected before these 5 days
 Date            Open      High       Low     Close  Proj cls     Miss%
 2026-12-07    129.68    132.46    126.54    130.87    136.30     +4.15
 2026-12-08    130.77    132.93    128.75    129.86    138.55     +6.69
@@ -101,17 +145,21 @@ Date            Open      High       Low     Close  Proj cls     Miss%
 2026-12-10    130.74    132.89    125.08    125.57    138.29    +10.13
 2026-12-11    125.35    128.92    123.88    127.53    136.96     +7.39
 
-Projected median, and the backtested range of its close
+Projected, shrunk toward no change, and the range of its close
 Date            Open      High       Low     Close   80% low  80% high
-2026-12-14    125.93    129.02    122.67    125.98    120.48    131.48
-2026-12-15    124.24    127.08    123.17    127.29    119.15    135.43
+2026-12-14    125.45    128.94    123.66    127.25    118.14    134.93
+2026-12-15    125.15    128.59    123.75    127.49    114.95    138.71
 ...
-2026-12-25    124.43    127.81    122.76    128.01    103.86    152.16
+2026-12-25    125.18    128.72    123.68    127.62    105.65    151.95
 
 Backtest of 250 past projections of the close
   Typical miss     1.8% on day 1, 5.7% on day 10
   Direction right  50.8% of the time
   Against assuming no change: misses were 16.7% larger (worse)
+  The similar picker instead: misses were 9.5% larger (worse)
+  Shrink weight    0.18  (0 is no change, 1 is the replay as it stands)
+  Shrunk, against assuming no change: misses were 0.1% larger (worse)
+  80% range held   71.5% of 2310 past days
 
 Outlook for the close on 2026-12-25, from 250 past projections
   Strong down   below -6.4%         83%
@@ -123,16 +171,22 @@ Outlook for the close on 2026-12-25, from 250 past projections
   Confidence    61%  (0% is an even guess, 100% is certain)
   Projection's weight  1.72 bits  (0 means it changed nothing)
   Held-out check: top call right 23.2% of 211 times; naming the commonest outcome, 19.4%
+
+Replays of past percentage moves, not predictions. Educational use only.
+
 ```
 
 The first block is the last 5 actual trading days. **Proj cls** is the close
-that these same settings projected for each of those days, made from the bar
-just before them; **Miss%** is how far that was from the actual close
-(positive means the projection was too high).
+that the replay, with these same settings, projected for each of those days,
+made from the bar just before them; **Miss%** is how far that was from the
+actual close (positive means the projection was too high).
 
-The second block is the **median of the trends** for each projected day: the
-middle value of each price array across the trends, each array on its own.
-**80% low** and **80% high** are the range for the close described next.
+The second block is the projection for each coming day. It starts as the
+**median of the trends** (the middle value of each price array across the
+trends, each array on its own) and is then **shrunk toward no change**: only
+the share of the projected move that the backtest says has been worth
+keeping is kept. **80% low** and **80% high** are the range for the close.
+Both are described next.
 
 Use `-f csv` for every projected bar of every trend, or `-f json` for
 everything: trends, medians, ranges, the backtest and the low/median/high
@@ -148,17 +202,67 @@ and compare it with what happened next.
 default, about a year). Each past forecast is compared, day by day, with the closes that
 followed, and the misses are grouped by how many days ahead they were.
 
-- **80% low / 80% high**: for a day N trading days ahead, the miss (in
-  percent) that 80% of the past projections N days ahead stayed within,
-  applied either side of the projected close. It widens with distance because
-  the misses do.
-- **Typical miss**: the median miss on the first and last day of the period.
+- **Typical miss**: the median miss of the replay, before shrinking, on the
+  first and last day of the period.
 - **Direction right**: how often the close moved the way it was projected to.
   A coin flip is 50%.
 - **Against assuming no change**: the average miss compared with the miss you
   would get by projecting that the close stays where it is. "Smaller
   (better)" means the replay beat doing nothing; "larger (worse)" means it
   did not, and the projection is adding noise for this ticker and period.
+
+### Shrinking toward no change
+
+The replay usually does worse than assuming no change, so the projection is
+not printed as it stands. The backtest works out the **shrink weight**: the
+share of the replay's projected move that, kept, would have made the past
+projections miss least. It runs from 0 (assume no change) to 1 (the replay
+as it stands). Every price of the projected bars is moved back toward the
+starting bar's by that share, each price array on its own.
+
+- A weight near 0 says the replay has told you almost nothing about this
+  ticker lately, and the projected bars will sit close to the latest one.
+- **Shrunk, against assuming no change** scores the shrunk projections the
+  way they would have been made at the time: each past projection is shrunk
+  by a weight worked out only from projections whose results were already
+  known that day.
+
+### The 80% range
+
+For each past projection, the backtest records how far the actual close
+landed from the shrunk projection, counted in units of the stock's daily
+volatility at the time (the standard deviation of its last 63 daily close
+changes). For a day N trading days ahead, **80% low** and **80% high** span
+the middle 80% of those distances N days ahead, converted back to prices at
+the volatility now.
+
+- The range widens with distance, and it is wider when the stock has lately
+  been more volatile.
+- It need not be even either side: if closes have tended to land above the
+  projection, more of the range is above.
+- **80% range held** is the test: the share of past days on which the actual
+  close fell inside a range built only from what was known at the time. Near
+  80% means the range has been about right; well below means too narrow.
+
+### What the backtest says about shrinking and the range
+
+Over 500 past days per ticker, 21 days ahead, default settings:
+
+| | NVDA | AAPL | IBM | KO |
+|---|---|---|---|---|
+| Replay as it stands, against no change | -31.9% | -8.9% | -15.8% | -18.5% |
+| Shrunk, against no change | -4.1% | -2.2% | -6.0% | +0.1% |
+| Shrink weight | 0.14 | 0.31 | 0.21 | 0.21 |
+| 80% range held | 77.0% | 81.8% | 74.2% | 76.8% |
+| Typical width of the range | 17% | 15% | 18% | 8% |
+
+Shrinking removes most of the replay's loss but does not turn it into a
+gain: the shrunk projection is about as good as assuming no change, a little
+worse on most tickers. The range is the more useful result. In these 500-day
+runs it held between 74% and 84% of the time across both modes and both
+periods tested; with the default 250 days, NVDA ten days ahead held 71.5%.
+So it runs narrow on some tickers and should be read as "about three days in
+four", not a firm 80%.
 
 This is a measure of how the method has done **lately on this ticker**. It is
 not a probability that the next projection is right, and three things limit
@@ -169,13 +273,18 @@ it:
   that many separate trials.
 - A stretch of days the method happened to fit says nothing about the next.
 - The range is for the close only.
+- The shrink weight and the range are fitted to the same past year they
+  describe. The "shrunk" and "range held" lines are the honest scores,
+  because they use only what was known on each day.
 
 | Option | Meaning | Default |
 |---|---|---|
 | `-d`, `--days N` | Period of performance, in trading days | 21 |
-| `-n`, `--trends N` | Source windows (trends) per past year | 5 |
-| `-s`, `--step N` | Trading days between source windows | 5 |
-| `-y`, `--years N` | Past years to replay: the same date 1, 2, ... N years ago | 1 |
+| `-m`, `--mode MODE` | `calendar` (same date in past years) or `similar` (stretches most like the latest days) | `calendar` |
+| `-n`, `--trends N` | Source windows (trends): per past year, or matches in all for `similar` | 5 |
+| `-s`, `--step N` | Trading days between source windows (`similar`: at least) | 5 |
+| `-y`, `--years N` | `calendar`: the same date 1, 2, ... N years ago; `similar`: years back to search | 1 |
+| `-l`, `--lookback N` | `similar`: recent trading days to match | 21 |
 | `-b`, `--backtest N` | Past trading days to re-run the forecast from, to score it and train the outlook | 250 |
 | `-a`, `--as-of DATE` | Project from this date's bar, not the latest | latest bar |
 | `-f`, `--format FORMAT` | `table`, `csv` or `json` | `table` |
@@ -208,13 +317,18 @@ trend.change_pct(:close)        # percent change from the starting bar
 forecast.recent                 # the last 5 real bars
 forecast.medians                # one median bar per projected day
 forecast.hindcast               # what was projected for those last 5 real bars
-forecast.ranges                 # per day: { date:, reach:, low:, high: } for the close
+forecast.weight                 # share of the projected move kept: 0.0 (no change) to 1.0
+forecast.shrunk                 # the medians shrunk toward no change by that weight
+forecast.ranges                 # per day: { date:, low:, high: } for the shrunk close
 
 backtest = forecast.backtest    # SQA::CB::Backtest
 backtest.typical_miss(1)        # median miss of the close one day ahead, in percent
-backtest.reach(10)              # miss that 80% of projections 10 days ahead stayed within
 backtest.hit_rate               # percent of the time the direction was right
 backtest.skill                  # percent better (or, negative, worse) than assuming no change
+backtest.shrunk_skill           # the same for the shrunk projections, scored walking forward
+backtest.coverage               # { held:, trials: } how often the 80% range held, walking forward
+
+forecast.rival.backtest.skill   # the same score with the other window picker
 
 outlook = forecast.outlook      # SQA::CB::Outlook
 outlook.posterior               # SQA::BI::Posterior over -2 (strong down) .. 2 (strong up)
@@ -226,7 +340,7 @@ forecast.to_h                   # plain data, ready for JSON
 ```
 
 Options are the same as the command line: `days:`, `trends:`, `step:`,
-`years:`, `backtest:` and `as_of:`. Pass `market:` to use a store other than
+`years:`, `mode:`, `lookback:`, `backtest:` and `as_of:`. Pass `market:` to use a store other than
 `SQA::Store.market` (the tests use an in-memory stand-in).
 
 ## Limits worth knowing

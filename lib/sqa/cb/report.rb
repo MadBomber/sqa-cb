@@ -50,7 +50,8 @@ module SQA
       # @return [String]
       def table(forecast)
         [heading(forecast), "", *actual_lines(forecast.recent, forecast.hindcast), "",
-         *projected_lines(forecast.medians, forecast.ranges), "", *backtest_lines(forecast.backtest), "",
+         *projected_lines(forecast.shrunk, forecast.ranges), "", *backtest_lines(forecast.backtest),
+         rival_line(forecast.rival), *calibration_lines(forecast.backtest), "",
          *outlook_lines(forecast.outlook, forecast.dates.last), "", CAVEAT].join("\n")
       end
 
@@ -58,7 +59,7 @@ module SQA
       # @return [String] ticker, period, the bar the trends start from and how many there are
       def heading(forecast)
         "#{forecast.ticker.upcase}  #{forecast.settings.days} trading days from #{forecast.start.date}  " \
-          "(#{forecast.trends.size} trends)"
+          "(#{forecast.trends.size} trends, #{forecast.settings.mode})"
       end
 
       # @param recent [Array<SQA::CB::Bar>] the latest real bars
@@ -69,15 +70,34 @@ module SQA
           close = projected&.close
           "#{bar_line(actual)} #{money([close])} #{signed(close && Check.pct(close, actual.close))}"
         end
-        ["Actual, and the close projected before these #{recent.size} days", ACTUAL_HEADER, *rows]
+        ["Actual, and the close the replay projected before these #{recent.size} days", ACTUAL_HEADER, *rows]
       end
 
-      # @param medians [Array<SQA::CB::Bar>]
+      # @param shrunk [Array<SQA::CB::Bar>] see {Forecast#shrunk}
       # @param ranges [Array<Hash>] see {Forecast#ranges}
-      # @return [Array<String>] each projected median bar and the range for its close
-      def projected_lines(medians, ranges)
-        rows = medians.zip(ranges).map { |bar, range| "#{bar_line(bar)} #{money(range.values_at(:low, :high))}" }
-        ["Projected median, and the backtested range of its close", PROJECTED_HEADER, *rows]
+      # @return [Array<String>] each projected bar and the range for its close
+      def projected_lines(shrunk, ranges)
+        rows = shrunk.zip(ranges).map { |bar, range| "#{bar_line(bar)} #{money(range.values_at(:low, :high))}" }
+        ["Projected, shrunk toward no change, and the range of its close", PROJECTED_HEADER, *rows]
+      end
+
+      # @param backtest [SQA::CB::Backtest]
+      # @return [Array<String>] the shrink weight and how shrinking and the
+      #   range did when re-done walking forward; empty when nothing was checked
+      def calibration_lines(backtest)
+        return [] if backtest.empty?
+
+        ["  Shrink weight    #{format('%.2f', backtest.calibration.weight)}  (0 is no change, 1 is the replay as it stands)",
+         "  Shrunk, against assuming no change: #{verdict(backtest.shrunk_skill)}",
+         coverage_line(backtest.coverage)]
+      end
+
+      # @param coverage [Hash, nil] see {Backtest#coverage}
+      # @return [String] how often the range held on days it had not seen
+      def coverage_line(coverage)
+        return "  80% range: too few past projections to test it." unless coverage
+
+        "  80% range held   #{percent(coverage[:held])} of #{coverage[:trials]} past days"
       end
 
       # @param backtest [SQA::CB::Backtest]
@@ -91,6 +111,13 @@ module SQA
          "#{percent(backtest.typical_miss(far))} on day #{far}",
          "  Direction right  #{percent(backtest.hit_rate)} of the time",
          "  Against assuming no change: #{verdict(backtest.skill)}"]
+      end
+
+      # @param rival [SQA::CB::Forecast] the same forecast with the other picker
+      # @return [String] how the other picker scored on the same days
+      def rival_line(rival)
+        skill = rival.backtest.skill
+        "  The #{rival.settings.mode} picker instead: #{skill ? verdict(skill) : 'too little history to check'}"
       end
 
       # @param outlook [SQA::CB::Outlook]
@@ -141,6 +168,8 @@ module SQA
       # @param skill [Float] see {Backtest#skill}
       # @return [String]
       def verdict(skill)
+        return "misses were the same" if skill.abs < 0.05
+
         "misses were #{percent(skill.abs)} #{skill.negative? ? 'larger (worse)' : 'smaller (better)'}"
       end
 

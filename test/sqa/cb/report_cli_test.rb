@@ -23,11 +23,11 @@ class ReportCLITest < Minitest::Test
 
     lines = text.lines(chomp: true)
 
-    assert_equal "IBM  3 trading days from 2026-06-30  (2 trends)", lines[0]
-    assert_equal ["", "Actual, and the close projected before these 5 days",
+    assert_equal "IBM  3 trading days from 2026-06-30  (2 trends, calendar)", lines[0]
+    assert_equal ["", "Actual, and the close the replay projected before these 5 days",
                   "Date            Open      High       Low     Close  Proj cls     Miss%"], lines[1..3]
     assert_equal(%w[2026-06-24 2026-06-25 2026-06-26 2026-06-29 2026-06-30], lines[4..8].map { it[0, 10] })
-    assert_equal ["", "Projected median, and the backtested range of its close",
+    assert_equal ["", "Projected, shrunk toward no change, and the range of its close",
                   "Date            Open      High       Low     Close   80% low  80% high"], lines[9..11]
     assert_equal(%w[2026-07-01 2026-07-02 2026-07-03], lines[12..14].map { it[0, 10] })
     assert text.end_with?(CB::Report::CAVEAT)
@@ -39,13 +39,36 @@ class ReportCLITest < Minitest::Test
     assert_equal ["", "Backtest of 60 past projections of the close",
                   "  Typical miss     0.0% on day 1, 0.0% on day 3",
                   "  Direction right  100.0% of the time",
-                  "  Against assuming no change: misses were 100.0% smaller (better)", "",
-                  "Outlook for the close on 2026-07-03, from 60 past projections"], lines[15..21]
+                  "  Against assuming no change: misses were 100.0% smaller (better)",
+                  "  The similar picker instead: misses were 100.0% smaller (better)",
+                  "  Shrink weight    1.00  (0 is no change, 1 is the replay as it stands)"], lines[15..21]
+    assert_match(/\A  Shrunk, against assuming no change: misses were \d+\.\d% smaller \(better\)\z/, lines[22])
+    assert_match(/\A  80% range held   \d+\.\d% of \d+ past days\z/, lines[23])
+    assert_equal ["", "Outlook for the close on 2026-07-03, from 60 past projections"], lines[24..25]
+  end
+
+  def test_calibration_lines_are_empty_when_nothing_was_checked
+    bars = FakeMarket.growing("ibm", from: "2025-06-30", to: "2026-06-30")
+
+    assert_empty CB::Report.calibration_lines(CB.forecast("ibm", market: bars, days: 2, trends: 1).backtest)
+  end
+
+  def test_coverage_line
+    assert_equal "  80% range held   78.4% of 3900 past days", CB::Report.coverage_line({ held: 78.4, trials: 3900 })
+    assert_equal "  80% range: too few past projections to test it.", CB::Report.coverage_line(nil)
+  end
+
+  def test_rival_line_without_enough_history
+    bars  = FakeMarket.growing("ibm", from: "2025-06-30", to: "2026-06-30")
+    rival = CB.forecast("ibm", market: bars, days: 2, trends: 1, mode: :similar, lookback: 400).rival
+
+    assert_equal "  The calendar picker instead: too little history to check", CB::Report.rival_line(rival)
   end
 
   def test_verdict_says_which_way
     assert_equal "misses were 6.6% smaller (better)", CB::Report.verdict(6.6)
     assert_equal "misses were 12.0% larger (worse)", CB::Report.verdict(-12.0)
+    assert_equal "misses were the same", CB::Report.verdict(-0.04)
   end
 
   def test_table_report_without_enough_history_to_check
@@ -97,9 +120,10 @@ class ReportCLITest < Minitest::Test
   end
 
   def test_parse_options
-    options, = cli.parse(%w[ibm -d 10 -n 3 -s 2 -y 2 -b 30 -a 2026-03-31 -f csv -o x.csv --refresh])
+    options, = cli.parse(%w[ibm -d 10 -n 3 -s 2 -y 2 -m similar -l 15 -b 30 -a 2026-03-31 -f csv -o x.csv --refresh])
 
-    assert_equal({ days: 10, trends: 3, step: 2, years: 2, backtest: 30, as_of: Date.new(2026, 3, 31),
+    assert_equal({ days: 10, trends: 3, step: 2, years: 2, mode: :similar, lookback: 15, backtest: 30,
+                   as_of: Date.new(2026, 3, 31),
                    format: :csv, output: "x.csv", refresh: true, help: false, version: false }, options)
   end
 

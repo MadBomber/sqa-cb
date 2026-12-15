@@ -38,11 +38,13 @@ must hold up under that check before it ships.
 lib/sqa/cb.rb            SQA::CB.forecast, SQA::CB.refresh, COLUMNS
 lib/sqa/cb/changes.rb    pure percentage-change arithmetic (between, apply, series, compound)
 lib/sqa/cb/history.rb    stored bars, changes between them, the one-year anchor
-lib/sqa/cb/sources.rb    Window, Replay (picks the source windows)
+lib/sqa/cb/sources.rb    Window, Replay (picks source windows by calendar)
+lib/sqa/cb/similar.rb    Similar (picks them by likeness to the latest days; volatility-scaled)
 lib/sqa/cb/trend.rb      one projected path
-lib/sqa/cb/backtest.rb   Check, Backtest (scores past forecasts against what followed)
+lib/sqa/cb/calibration.rb Calibration (shrink weight and volatility-scaled ranges from checks)
+lib/sqa/cb/backtest.rb   Check, Trial, Backtest (scores past forecasts against what followed)
 lib/sqa/cb/outlook.rb    Outlook (sqa-bi posterior over five outcomes, trained on past projections)
-lib/sqa/cb/forecast.rb   ties it together: trends, envelope, medians, hindcast, ranges, outlook, to_h
+lib/sqa/cb/forecast.rb   ties it together: trends, envelope, medians, shrunk, hindcast, ranges, outlook, to_h
 lib/sqa/cb/report.rb     table / csv / json text
 lib/sqa/cb/cli.rb        the sqa-cb executable's options
 ```
@@ -50,6 +52,37 @@ lib/sqa/cb/cli.rb        the sqa-cb executable's options
 Index convention: `history.changes[i]` is the move from `bars[i]` to
 `bars[i + 1]`. The window at offset `k` from a year's anchor uses `changes[anchor + k, days]`,
 which are the moves landing on `bars[anchor + k + 1 .. anchor + k + days]`.
+
+## Two window pickers (`mode:`)
+
+`Forecast::PICKERS` maps `settings.mode` to the class that returns the
+`Window`s: `Replay` (`:calendar`, the default and the user's original idea)
+or `Similar` (`:similar`). Both take `(history, settings)` and answer
+`#windows`; a new picker only has to do the same.
+
+`Similar` compares the latest `lookback` close moves with every earlier
+stretch by shape (moves divided by the stretch's own volatility, accumulated
+into a path; sum of squared gaps), keeps the best `trends` matches at least
+`step` days apart, and scales each match's following moves by
+volatility-now / volatility-then, clamped to `Similar::LIMITS`. Volatility
+at or below `Similar::QUIET` is treated as zero: on a perfectly steady
+series the deviation is rounding noise, and dividing two such numbers
+produced arbitrary factors until that guard went in.
+
+`sqa`'s `SQA::PatternMatcher#find_similar` was looked at and not used: it
+takes a whole `SQA::Stock` and searches all of its prices, so the backtest
+could not give it a history cut off at an earlier bar.
+
+Speed: `History#shapes` caches each stretch's shape by where it ends, and
+`History#upto` shares that cache with earlier views, since a stretch depends
+only on bars before its end. Without it the backtest recomputes every shape
+for each of its ~270 past forecasts.
+
+**Measured 2026-12-15, 500 past days, NVDA/AAPL/IBM/KO, 10 and 21 days
+ahead: no setting of either picker beat assuming no change** (the README has
+the table). More windows shrink the loss only because the median drifts
+toward no change. Do not describe `similar` as an improvement; it is an
+alternative that scores about the same. The user was told this.
 
 ## The backtest (the "confidence" measure)
 
@@ -60,12 +93,37 @@ past forecast a history cut off at that bar (`History#upto`). **A past
 forecast must never see the bars it is checked against**; that is what makes
 the scores honest, and `backtest_test.rb` has a test for it.
 
-Misses are grouped by lead (trading days ahead). `Forecast#ranges` turns the
-80th-percentile miss at each lead into a low/high around the projected close.
-`Backtest#skill` compares the misses with assuming no change; keep printing
-it, including when it is negative. Do not turn these into a single
-"confidence %": the overlapping past forecasts are not independent trials,
-and the README says so.
+Misses are grouped by lead (trading days ahead). `Backtest#skill` compares
+the raw replay's misses with assuming no change; keep printing it, including
+when it is negative. Do not turn these into a single "confidence %": the
+overlapping past forecasts are not independent trials, and the README says
+so.
+
+## Shrinking and the calibrated range (`Calibration`)
+
+Added 2026-12-15 after the user said the predictions were bad and neither
+picker beat no change. The table prints `Forecast#shrunk`, not the raw
+medians; `medians`, `hindcast`, typical miss, hit rate and `skill` stay raw.
+
+- `Calibration#weight` is the least-squares share of the projected close
+  return to keep, clamped to 0..1. `Forecast#shrunk` applies it to all four
+  price arrays with `Changes.blend`, each on its own.
+- A residual is how far the actual close landed from the shrunk close, in
+  units of `History#volatility` at the origin (63 days; 21 was tried and
+  covered slightly worse). `Calibration::Band` keeps the 10th and 90th
+  percentile per lead; `Forecast#ranges` converts them at today's
+  volatility. Fewer than `MINIMUM` residuals at a lead gives nil bounds.
+- **Two calibrations, on purpose.** `Backtest#calibration` learns from every
+  check and is what today's forecast uses. `Backtest#trials` re-does each
+  past check with a calibration limited to checks whose actuals were known
+  by that origin (`Check#known_at <= index`); `shrunk_skill` and `coverage`
+  come from the trials. Never score with the all-checks calibration: it
+  would be fitted to the days it is scored on.
+- Measured 500 days, four tickers, both modes, 10 and 21 days: shrunk skill
+  ran -6.0% to +0.4% (the raw replay: -32% to -1%), coverage of the 80%
+  range 74% to 84% (NVDA at the default 250 days, 10 ahead: 71.5%). So shrinking makes the projection about as good as no
+  change, not better, and the range runs a little narrow. Say exactly that;
+  the user was told.
 
 ## The outlook (sqa-bi)
 

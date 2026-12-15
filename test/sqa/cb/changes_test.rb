@@ -22,6 +22,12 @@ class ChangesTest < Minitest::Test
     assert_in_delta 100.0, prices[1]
   end
 
+  def test_blend_moves_each_column_part_of_the_way
+    assert_equal [100.0, 50.0], SQA::CB::Changes.blend([100.0, 50.0], [120.0, 40.0], 0.0)
+    assert_equal [105.0, 47.5], SQA::CB::Changes.blend([100.0, 50.0], [120.0, 40.0], 0.25)
+    assert_equal [120.0, 40.0], SQA::CB::Changes.blend([100.0, 50.0], [120.0, 40.0], 1.0)
+  end
+
   def test_series_has_one_change_per_row_after_the_first
     series = Changes.series([[100.0], [110.0], [99.0]])
 

@@ -2,14 +2,22 @@
 
 module SQA
   module CB
-    DEFAULTS = { days: 21, trends: 5, step: 5, years: 1, backtest: 250, as_of: nil }.freeze
+    # How source windows are picked: by calendar date or by likeness.
+    MODES = %i[calendar similar].freeze
+
+    DEFAULTS = { days: 21, trends: 5, step: 5, years: 1, mode: :calendar, lookback: 21,
+                 backtest: 250, as_of: nil }.freeze
 
     # A forecast's options, checked once.
     #
     #   days   - period of performance: trading days to project forward
-    #   trends - source windows per past year (one trend each)
-    #   step   - trading days between neighboring source windows
-    #   years  - past years to replay: the same date 1, 2, ... years ago
+    #   mode   - :calendar (windows around the same date in past years) or
+    #            :similar (the stretches most like the latest `lookback` days)
+    #   trends - source windows: per past year (calendar) or in all (similar)
+    #   step   - trading days between source windows (similar: at least)
+    #   years  - calendar: past years to replay, the same date 1, 2, ... years
+    #            ago; similar: how many years back to search
+    #   lookback - similar: trading days of recent history to match
     #   backtest - past trading days to re-run the forecast from, to score it
     #              and to train the outlook
     #   as_of  - project from this date's bar instead of the latest
@@ -26,7 +34,9 @@ module SQA
       # @return [self]
       # @raise [ArgumentError]
       def validate
-        to_h.slice(:days, :trends, :step, :years, :backtest).each { |name, value| Settings.positive!(name, value) }
+        raise ArgumentError, "mode must be one of #{MODES.join(', ')} (got #{mode.inspect})" unless MODES.include?(mode)
+
+        to_h.except(:mode, :as_of).each { |name, value| Settings.positive!(name, value) }
         self
       end
 

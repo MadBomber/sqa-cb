@@ -30,15 +30,14 @@ class StatsCalendarBarTest < Minitest::Test
     assert_in_delta 0.0, CB::Stats.change_pct(0, 5)
   end
 
+  def test_deviation
+    assert_in_delta 2.0, CB::Stats.deviation([1, 5, 1, 5])
+    assert_in_delta 0.0, CB::Stats.deviation([4, 4])
+  end
+
   def test_scale_is_mean_and_deviation
     assert_equal [3.0, 2.0], CB::Stats.scale([1, 5, 1, 5])
     assert_equal [4.0, 1.0], CB::Stats.scale([4, 4, 4])
-  end
-
-  def test_around
-    assert_in_delta 90.0, CB::Stats.around(100.0, 10)[:low]
-    assert_in_delta 110.0, CB::Stats.around(100.0, 10)[:high]
-    assert_equal({ low: nil, high: nil }, CB::Stats.around(100.0, nil))
   end
 
   def test_band
@@ -49,6 +48,7 @@ class StatsCalendarBarTest < Minitest::Test
     day = { date: Date.new(2026, 7, 1), low: 1.23456, median: 2, high: 3.5 }
 
     assert_equal({ date: "2026-07-01", low: 1.2346, median: 2, high: 3.5 }, CB::Stats.record(day))
+    assert_equal({ date: "2026-07-01", low: nil }, CB::Stats.record({ date: Date.new(2026, 7, 1), low: nil }))
   end
 
   def test_trading_days_skip_weekends
