@@ -1,0 +1,10 @@
+# frozen_string_literal: true
+# sqa-cb — Crystal Ball: OHLC projections replayed from a stock's own past.
+
+import_up "repo_dev.loki"
+
+class Tasks
+  @@gem_name ||= "sqa-cb".freeze
+
+  header "sqa-cb v#{gem_version} — crystal ball OHLC projections"
+end

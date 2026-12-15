@@ -1,0 +1,16 @@
+*_output.txt
+/.bundle/
+/.yardoc
+/_yardoc/
+/coverage/
+/doc/
+/pkg/
+/spec/reports/
+/tmp/
+site/
+
+# A library resolves its dependencies from the gemspec; lockfiles stay local.
+/Gemfile.lock
+
+# Local cross-repo dev lockfile (Gemfile.local)
+/Gemfile.local.lock

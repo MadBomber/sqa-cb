@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# sqa-cb - project a stock's OHLC prices forward from its own past moves.
+#
+#   sqa-cb TICKER... [options]
+#   sqa-cb --help
+#
+# Run with no arguments, -h or --help for the full usage statement.
+
+# Activate the checkout's bundle before anything else is required; a no-op
+# when this is the installed gem's executable. See SQA::CB::LaunchBundle.
+require_relative "../lib/sqa/cb/launch_bundle"
+SQA::CB::LaunchBundle.activate!(File.expand_path("..", __dir__))
+
+require "sqa/cb"
+
+exit SQA::CB::CLI.start(ARGV)
